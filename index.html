@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Verde budget</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#020806">
+<link rel="icon" href="icon-192.png">
+<meta name="claude:search" content="A personal monthly budget app in euros. Track your balance, log expenses, tick off recurring bills, and see what is safe to spend per day. Dark glass design in green, black and yellow, similar in feel to a mobile banking app.">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#020806;--ink:#f1f7ee;--mute:#93a89b;--green:#2fd98a;--yellow:#f4d64e;--glass:rgba(190,255,220,.07);--edge:rgba(220,255,235,.14);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.5 Sora,system-ui,sans-serif;min-height:100vh}
+body:after{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(60% 40% at 10% 0,#0d6b45 0,transparent 100%),radial-gradient(50% 35% at 100% 30%,#5b5310 0,transparent 100%),radial-gradient(70% 40% at 40% 100%,#07432e 0,transparent 100%)}
+main{max-width:440px;margin:auto;padding:20px 16px 110px}
+.glass{background:var(--glass);border:1px solid var(--edge);border-radius:24px;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);padding:16px;margin-bottom:14px}
+header{text-align:center;padding:24px 0 28px}
+header b{display:block;font-weight:300;font-size:52px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+small,.mute{color:var(--mute);font-size:13px}
+h2{font-size:15px;margin:0 0 6px;font-weight:600}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0}
+.row>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.row small{display:block}
+button,input,select{font:inherit;color:var(--ink);border:1px solid var(--edge);background:var(--glass);border-radius:14px;padding:11px 14px;min-width:0}
+button{cursor:pointer}
+.go{background:var(--yellow);color:#151200;border:0;font-weight:600}
+.on{background:var(--green);color:#02170d;border-color:var(--green)}
+input,select{width:100%;margin:4px 0}
+option{background:#06140e}
+:focus-visible{outline:2px solid var(--yellow)}
+.bar{height:8px;border-radius:8px;background:var(--edge);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--green)}
+nav{position:fixed;bottom:0;left:0;right:0;margin:0 auto;max-width:440px;display:flex;gap:6px;padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px));background:rgba(3,16,11,.7);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+nav button{flex:1;border-radius:30px}
+#msg{color:var(--yellow);text-align:center;font-size:13px}
+body{overflow-x:clip}
+button{transition:transform .25s cubic-bezier(.2,.8,.2,1),background-color .3s,color .3s}
+button:active{transform:scale(.95)}
+nav button{position:relative;background:transparent;border-color:transparent}
+nav button.on{background:transparent;border-color:transparent;color:#02170d;font-weight:600}
+nav i{position:absolute;left:10px;top:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));width:calc((100% - 32px)/3);border-radius:30px;background:var(--green);transition:transform .45s cubic-bezier(.3,1.25,.4,1)}
+.bar i{transform-origin:left;animation:grow .8s cubic-bezier(.2,.8,.2,1)}
+.new{animation:drop .5s cubic-bezier(.2,.8,.2,1)}
+@keyframes grow{from{transform:scaleX(0)}}
+@keyframes drop{from{opacity:0;transform:translateY(-12px) scale(.97)}}
+html.still *{animation:none!important;transition:none!important}
+nav{background:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+nav button{background:rgba(6,28,19,.72);border-color:var(--edge)}
+</style>
+</head>
+<body>
+<main><div id="msg" role="status">Loading your budget…</div><div id="app"></div></main>
+<nav id="nav"></nav>
+<script>
+const CATS=["Groceries","Eating out","Transport","University","Fun","Other"];
+let S={base:0,until:"",save:0,groceries:0,bills:[{id:"rent",name:"Rent",amt:350,day:1},{id:"mobile",name:"Mobile plan",amt:10,day:29}],paid:{}},E=[],tab="Home",off=0,col=null,ready=false,queue=Promise.resolve();
+const $=id=>document.getElementById(id);
+const eur=n=>new Intl.NumberFormat("en-IE",{style:"currency",currency:"EUR"}).format(n);
+const pad=n=>String(n).padStart(2,"0");
+const num=v=>Math.max(0,parseFloat(String(v).replace(",","."))||0);
+function h(tag,props,...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e}
+const card=(...k)=>h("section",{className:"glass"},...k);
+const row=(title,sub,...right)=>h("div",{className:"row"},h("div",{},title,h("small",{textContent:sub})),...right);
+const btn=(t,fn,c="")=>h("button",{textContent:t,onclick:fn,className:c});
+
+function persist(id,data){
+  if(!ready)return;
+  if(col){queue=queue.then(()=>data?col.doc(id).set(data):col.doc(id).delete()).then(()=>$("msg").textContent="").catch(()=>$("msg").textContent="That change didn’t save. Check your connection and try again.");return}
+  try{localStorage.setItem("verde",JSON.stringify({S,E}))}catch(e){$("msg").textContent="This browser can’t save. Changes will be lost on closing."}
+}
+const saveS=()=>{persist("settings",S);render()};
+
+const paidAmt=(v,b)=>typeof v=="number"?v:v&&b?b.amt:0;
+const balance=()=>(S.base??0)-E.reduce((t,e)=>t+e.amt,0)-Object.values(S.paid).reduce((t,p)=>t+Object.entries(p).reduce((s,[id,v])=>s+paidAmt(v,S.bills.find(b=>b.id==id)),0),0);
+function plan(){
+  const now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate()),end=S.until?new Date(S.until+"T00:00"):null;
+  if(!end||end<today)return null;
+  let due=0;
+  for(let m=new Date(now.getFullYear(),now.getMonth(),1);m<=end;m.setMonth(m.getMonth()+1)){
+    const p=S.paid[m.getFullYear()+"-"+pad(m.getMonth()+1)]||{},last=new Date(m.getFullYear(),m.getMonth()+1,0).getDate();
+    S.bills.forEach(b=>{if(!p[b.id]&&new Date(m.getFullYear(),m.getMonth(),Math.min(b.day,last))<=end)due+=b.amt});
+  }
+  const days=Math.round((end-today)/864e5)+1,free=balance()-due-S.save;
+  return{due,free,day:free/days,week:free/days*Math.min(7,days),until:end.toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})};
+}
+const calm={get matches(){return !!S.still}};
+const ease="cubic-bezier(.2,.8,.2,1)";
+let shown=null,fresh="";
+function go(change,dir){
+  const app=$("app");
+  if(calm.matches){change();render();return}
+  const out=app.animate([{opacity:1,transform:"none"},{opacity:0,transform:`translateX(${-24*dir}px)`}],{duration:130,easing:"ease-in",fill:"forwards"});
+  out.onfinish=()=>{
+    change();render();out.cancel();
+    [...app.children].forEach((c,i)=>c.animate([{opacity:0,transform:`translateX(${36*dir}px)`},{opacity:1,transform:"none"}],{duration:450,delay:i*50,easing:ease,fill:"backwards"}));
+  };
+}
+function countUp(){
+  const el=document.querySelector("header b");if(!el)return;
+  const from=shown,to=balance();shown=to;
+  if(from===null||from===to||calm.matches)return;
+  el.textContent=eur(from);
+  const t0=performance.now(),step=t=>{const k=Math.max(0,Math.min(1,(t-t0)/700));el.textContent=eur(from+(to-from)*(1-(1-k)**3));if(k<1)requestAnimationFrame(step)};
+  requestAnimationFrame(step);
+}
+function render(){
+  const now=new Date(),m=new Date(now.getFullYear(),now.getMonth()+off,1),key=m.getFullYear()+"-"+pad(m.getMonth()+1);
+  const mine=E.filter(e=>e.date.startsWith(key)).sort((a,b)=>b.date.localeCompare(a.date));
+  const spent=mine.reduce((t,e)=>t+e.amt,0),bills=S.bills.reduce((t,b)=>t+b.amt,0);
+  const paid=S.paid[key]||{},P=plan();
+  const app=$("app");app.replaceChildren();
+  app.append(h("div",{className:"row"},btn("‹",()=>go(()=>off--,-1)),h("div",{style:"text-align:center;cursor:pointer",onclick:()=>{if(off)go(()=>off=0,off>0?-1:1)}},m.toLocaleDateString("en-GB",{month:"long",year:"numeric"}),off?h("small",{style:"display:block",textContent:"Tap to return to this month"}):null),btn("›",()=>go(()=>off++,1))));
+  if(tab=="Home"){
+    app.append(h("header",{},h("small",{textContent:"Your money now"}),h("b",{textContent:eur(balance())}),
+      h("small",{textContent:!P?"Set a date in Plan to see a safe daily amount.":P.free<0?"Not enough to cover bills and savings until "+P.until+".":eur(P.day)+" a day is safe until "+P.until})));
+    const change=h("input",{inputMode:"decimal",placeholder:"Amount in €",ariaLabel:"Amount to add or take away"});
+    const adjust=sign=>{const v=num(change.value);if(!v)return change.focus();S.base=(S.base??0)+sign*v;saveS()};
+    app.append(card(h("h2",{textContent:"Change your balance"}),change,btn("Add money",()=>adjust(1),"on")," ",btn("Take away",()=>adjust(-1))));
+    const amt=h("input",{inputMode:"decimal",placeholder:"Amount in €",ariaLabel:"Amount"}),cat=h("select",{ariaLabel:"Category"},...CATS.map(c=>h("option",{textContent:c}))),note=h("input",{placeholder:"Note (optional)",ariaLabel:"Note"}),date=h("input",{type:"date",ariaLabel:"Date",value:key+"-"+pad(off?1:now.getDate())});
+    app.append(card(h("h2",{textContent:"Add an expense"}),amt,cat,note,date,btn("Add expense",()=>{
+      const v=num(amt.value);if(!v||!date.value){amt.focus();return}
+      const e={id:"e"+Date.now(),amt:v,cat:cat.value,note:note.value.trim(),date:date.value};E.push(e);fresh=e.id;persist(e.id,e);render()},"go")));
+    app.append(card(h("h2",{textContent:"Expenses"}),...(mine.length?mine.map(e=>{
+      const del=btn("✕",()=>{if(del.textContent=="✕"){del.textContent="Delete?";return}del.parentNode.animate([{},{opacity:0,transform:"translateX(40px)"}],{duration:calm.matches?0:220,easing:"ease-in",fill:"forwards"}).onfinish=()=>{E=E.filter(x=>x!==e);persist(e.id,null);render()}});del.ariaLabel="Delete expense";
+      const r=row(e.note||e.cat,e.cat+", "+e.date.slice(8)+"/"+e.date.slice(5,7),h("span",{textContent:eur(e.amt)}),del);if(e.id==fresh)r.className+=" new";return r}):[h("p",{className:"mute",textContent:"Nothing logged yet. Add your first expense above."})])));
+  }
+  if(tab=="Bills"){
+    app.append(card(h("h2",{textContent:"Monthly bills, "+eur(bills)}),...S.bills.map(b=>row(b.name,eur(b.amt)+", due on day "+b.day,btn(paid[b.id]?"Paid":"Mark paid",()=>{S.paid[key]={...paid,[b.id]:paid[b.id]?false:b.amt};saveS()},paid[b.id]?"on":"")))));
+    const pick=h("select",{ariaLabel:"Bill to edit"},h("option",{value:"",textContent:"New bill"}),...S.bills.map(b=>h("option",{value:b.id,textContent:b.name}))),n=h("input",{placeholder:"Name",ariaLabel:"Name"}),a=h("input",{placeholder:"Amount in €",inputMode:"decimal",ariaLabel:"Amount"}),d=h("input",{placeholder:"Due day (1–31)",inputMode:"numeric",ariaLabel:"Due day"});
+    pick.onchange=()=>{const b=S.bills.find(x=>x.id==pick.value)||{};n.value=b.name||"";a.value=b.amt??"";d.value=b.day||""};
+    app.append(card(h("h2",{textContent:"Add or change a bill"}),pick,n,a,d,btn("Save bill",()=>{
+      if(!n.value.trim())return n.focus();
+      const b={id:pick.value||"b"+Date.now(),name:n.value.trim(),amt:num(a.value),day:Math.min(31,Math.round(num(d.value))||1)};
+      S.bills=[...S.bills.filter(x=>x.id!=b.id),b];saveS()},"go")," ",btn("Remove",()=>{if(pick.value){S.bills=S.bills.filter(x=>x.id!=pick.value);saveS()}})));
+  }
+  if(tab=="Plan"){
+    const field=(label,k)=>h("label",{},h("small",{textContent:label}),h("input",{inputMode:"decimal",value:S[k]||"",onchange:ev=>{S[k]=num(ev.target.value);saveS()}}));
+    app.append(card(h("h2",{textContent:"Your month"}),h("label",{},h("small",{textContent:"Make my money last until"}),h("input",{type:"date",value:S.until||"",onchange:ev=>{S.until=ev.target.value;saveS()}})),field("Savings to set aside (€)","save"),field("Groceries limit (€)","groceries")));
+    const g=mine.filter(e=>e.cat=="Groceries").reduce((t,e)=>t+e.amt,0);
+    const meter=(t,used,max)=>h("div",{},row(t,eur(used)+" of "+eur(max)),h("div",{className:"bar"},h("i",{style:`width:${max>0?Math.min(100,used/max*100):0}%;${used>max?"background:var(--yellow)":""}`})));
+    app.append(card(h("h2",{textContent:"The plan"}),
+      row("1. Pay bills first",eur(bills)+" for rent, mobile and other bills"),
+      row("2. Set savings aside",S.save?eur(S.save)+" kept untouched":"Start small, even 5% of your balance"),
+      row("3. Spend the rest weekly",P?(P.free>0?"About "+eur(P.week)+" a week, groceries included":"Bills and savings need more than you have"):"Choose a future date above"),
+      S.groceries?meter("Groceries",g,S.groceries):h("p",{className:"mute",textContent:"Not sure about groceries? Log them for two or three weeks, then set a limit."})));
+    app.append(card(h("h2",{textContent:"Where it went"}),...CATS.map(c=>{const v=mine.filter(e=>e.cat==c).reduce((t,e)=>t+e.amt,0);return v?meter(c,v,spent):null}).filter(Boolean),spent?null:h("p",{className:"mute",textContent:"Categories appear once you log expenses."})));
+  }
+  if(tab=="Plan")app.append(card(h("h2",{textContent:"Animations"}),btn(S.still?"Off, tap to turn on":"On, tap to turn off",()=>{S.still=!S.still;saveS()},S.still?"":"on")));
+  if(tab=="Plan")app.append(h("p",{className:"mute",style:"text-align:center",textContent:col?"Saved to your Claude account.":"Saved on this device only. Works offline."}));
+  document.documentElement.classList.toggle("still",!!S.still);
+  fresh="";countUp();
+}
+const TABS=["Home","Bills","Plan"],pill=h("i");
+const tabs=TABS.map((t,i)=>btn(t,()=>{
+  const from=tabs.findIndex(b=>b.className=="on");
+  if(i==from||!$("app").children.length)return;
+  tabs.forEach((b,j)=>b.className=i==j?"on":"");
+  pill.style.transform=`translateX(calc(${i*100}% + ${i*6}px))`;
+  go(()=>{tab=t;scrollTo(0,0)},i>from?1:-1);
+},i?"":"on"));
+$("nav").append(pill,...tabs);
+
+(async()=>{
+  try{
+    const c=window.claude,db=c&&await c.use("db"),user=c&&await c.use("user"),uid=db&&user&&await user.id();
+    if(uid){
+      col=db.collection("data/users/"+uid);
+      const snap=await col.get();
+      if(snap.metadata?.fromCache&&!snap.docs.length)throw 0;
+      snap.docs.forEach(d=>{const v=JSON.parse(JSON.stringify(d.data()));if(v.bills)S=v;else E.push(v)});
+    }else{
+      try{const v=JSON.parse(localStorage.getItem("verde"));if(v){S=v.S;E=v.E}}catch(e){}
+    }
+    ready=true;$("msg").textContent="";
+  }catch(e){$("msg").textContent="Couldn’t load your saved data. Reload to try again; changes won’t save for now."}
+  render();
+})();
+</script>
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");navigator.storage?.persist?.();</script>
+</body>
+</html>
